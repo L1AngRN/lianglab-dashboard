@@ -1,0 +1,68 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Typecheck, Test & Build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Unit tests (offline)
+        run: npm test
+
+      - name: Build
+        run: npm run build
+
+      - name: Verify build outputs
+        run: |
+          set -euo pipefail
+          test -f web/dist/index.html
+          test -f web/dist/app.html
+          test -f server/dist/index.js
+          echo "构建产物校验通过"
+
+      - name: Guard against committed secrets and runtime artifacts
+        run: |
+          set -euo pipefail
+          tracked="$(git ls-files)"
+          offenders="$(printf '%s\n' "$tracked" \
+            | grep -vE '(^|/)\.env\.example$' \
+            | grep -E '(^|/)\.env($|\.)|(^|/)(node_modules|dist|server/dist|web/dist|server/data|backups|coverage|\.vite)/|\.(db|db-shm|db-wal|db-journal|sqlite|sqlite3|log|tsbuildinfo)$' \
+            || true)"
+          if [ -n "$offenders" ]; then
+            echo "::error::检测到不应提交到仓库的文件："
+            printf '%s\n' "$offenders"
+            exit 1
+          fi
+          if [ ! -f .env.example ]; then
+            echo "::error::缺少 .env.example"
+            exit 1
+          fi
+          echo "仓库文件检查通过"

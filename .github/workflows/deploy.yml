@@ -1,0 +1,243 @@
+name: Deploy
+
+# CD 模板：部署方案确定后再启用。
+# 启用步骤：
+#   1. 在部署服务器上以运行服务的用户安装仅限本仓库的 GitHub self-hosted runner
+#      （labels：self-hosted、linux），确保该用户可以执行 systemctl --user 且已启用 loginctl enable-linger。
+#   2. 在 GitHub 仓库 Settings → Environments 创建 production（可按需配置审批人）。
+#   3. 确认部署目录是干净的 main 分支 Git 克隆，且已人工完成 systemd 服务、EnvironmentFile、
+#      Tunnel Public Hostname 与 Access 策略初始化（见第 9 节与 deploy/cloudflare-access.md）。
+#   4. 在 GitHub 仓库或 production Environment 配置 Variable：CD_ENABLED=true。
+#      可选 Variables：DEPLOY_DIR（默认 /opt/lianglab-dashboard）、
+#      DASHBOARD_DB、BACKUP_DIR、BACKUP_KEEP（默认 14）。
+# 本工作流只负责应用自身的备份、构建、重启、健康检查与回滚；
+# 不修改 Komari、Magpie、cloudflared、Docker 等既有服务或 Tunnel 配置。
+# 凭据约定：仓库中不保存任何密钥；若后续改用 SSH 部署方案，SSH 私钥/主机/用户等
+# 只能存放在 GitHub Actions Secrets / Environment secrets，并只在步骤 env: 中注入，
+# 禁止 set -x 或打印任何密钥。
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: production-deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Deploy to production
+    # 模板默认不执行：仅 main 分支，且需显式配置 Variables: CD_ENABLED=true 才启用。
+    if: github.ref == 'refs/heads/main' && vars.CD_ENABLED == 'true'
+    runs-on: [self-hosted, linux]
+    environment:
+      name: production
+    timeout-minutes: 45
+    env:
+      DEPLOY_DIR: ${{ vars.DEPLOY_DIR || '/opt/lianglab-dashboard' }}
+      DASHBOARD_DB: ${{ vars.DASHBOARD_DB }}
+      BACKUP_DIR: ${{ vars.BACKUP_DIR }}
+      BACKUP_KEEP: ${{ vars.BACKUP_KEEP || '14' }}
+      TARGET_SHA: ${{ github.sha }}
+      HEALTH_URL: http://127.0.0.1:8787/api/health
+    steps:
+      - name: Preflight - verify CI success on push
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ]; then
+            echo "手动触发部署，目标提交：${TARGET_SHA}"
+            exit 0
+          fi
+          script="$(mktemp --suffix=.mjs)"
+          trap 'rm -f "$script"' EXIT
+          cat > "$script" <<'NODE'
+          import { readFileSync } from 'node:fs';
+          const data = JSON.parse(readFileSync(0, 'utf8'));
+          const sha = process.env.TARGET_SHA;
+          const runs = (data.workflow_runs || []).filter((r) => r.head_sha === sha && r.event === 'push');
+          if (runs.length === 0) {
+            console.log('pending');
+            process.exit(0);
+          }
+          runs.sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
+          const run = runs[0];
+          console.log(run.status === 'completed' ? (run.conclusion || 'failure') : 'pending');
+          NODE
+          deadline=$(( $(date +%s) + 1200 ))
+          while true; do
+            response="$(curl -fsSL --max-time 20 \
+              -H 'Accept: application/vnd.github+json' \
+              -H "Authorization: Bearer ${GH_TOKEN}" \
+              "https://api.github.com/repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs?head_sha=${TARGET_SHA}&event=push&per_page=20" \
+              2>/dev/null || true)"
+            if [ -n "$response" ]; then
+              status="$(printf '%s' "$response" | node "$script" 2>/dev/null || echo pending)"
+              case "$status" in
+                success)
+                  echo "CI 已通过，继续部署。"
+                  exit 0
+                  ;;
+                pending)
+                  ;;
+                *)
+                  echo "::error::CI 未通过（${status}），取消部署。"
+                  exit 1
+                  ;;
+              esac
+            fi
+            if [ "$(date +%s)" -ge "$deadline" ]; then
+              echo "::error::等待 CI 完成超时，取消部署。"
+              exit 1
+            fi
+            sleep 10
+          done
+
+      - name: Back up SQLite and record current commit
+        id: backup
+        run: |
+          set -euo pipefail
+          cd "$DEPLOY_DIR"
+          if [ ! -d .git ]; then
+            echo "::error::部署目录不是 Git 仓库：$DEPLOY_DIR"
+            exit 1
+          fi
+          if [ -n "$(git status --porcelain)" ]; then
+            echo "::error::部署目录存在未提交改动，已中止发布。"
+            exit 1
+          fi
+          PREV_SHA="$(git rev-parse HEAD)"
+          BACKUP_FILE="$(bash deploy/backup.sh)"
+          if [ -z "$BACKUP_FILE" ] || [ ! -s "$BACKUP_FILE" ]; then
+            echo "::error::数据库备份失败或备份文件为空。"
+            exit 1
+          fi
+          printf 'prev_sha=%s\n' "$PREV_SHA" >> "$GITHUB_OUTPUT"
+          printf 'backup_file=%s\n' "$BACKUP_FILE" >> "$GITHUB_OUTPUT"
+          echo "当前提交：${PREV_SHA}"
+          echo "SQLite 备份：${BACKUP_FILE}"
+
+      - name: Fetch and check out target commit
+        id: checkout
+        run: |
+          set -euo pipefail
+          cd "$DEPLOY_DIR"
+          git fetch --prune origin main
+          if ! git cat-file -e "${TARGET_SHA}^{commit}" 2>/dev/null; then
+            git fetch origin "$TARGET_SHA"
+          fi
+          if ! git merge-base --is-ancestor "$TARGET_SHA" origin/main; then
+            echo "::error::目标提交不在 origin/main 上，已中止发布。"
+            exit 1
+          fi
+          git checkout --detach "$TARGET_SHA"
+          echo "tree_changed=true" >> "$GITHUB_OUTPUT"
+
+      - name: Install dependencies and build
+        id: build
+        run: |
+          set -euo pipefail
+          cd "$DEPLOY_DIR"
+          npm ci
+          npm run build
+
+      - name: Restart service and wait for health
+        id: health
+        run: |
+          set -euo pipefail
+          export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+          systemctl --user restart lianglab-dashboard.service
+          health_ok() {
+            printf '%s' "$1" | node --input-type=module -e 'import { readFileSync } from "node:fs"; try { const d = JSON.parse(readFileSync(0, "utf8")); process.exit(d && d.ok === true ? 0 : 1); } catch { process.exit(1); }' 2>/dev/null
+          }
+          deadline=$(( $(date +%s) + 30 ))
+          while true; do
+            body="$(curl -fsS --max-time 2 "$HEALTH_URL" 2>/dev/null || true)"
+            if [ -n "$body" ] && health_ok "$body"; then
+              echo "健康检查通过：${HEALTH_URL}"
+              exit 0
+            fi
+            if [ "$(date +%s)" -ge "$deadline" ]; then
+              echo "::error::服务重启后 30 秒内健康检查未通过。"
+              exit 1
+            fi
+            sleep 1
+          done
+
+      - name: Roll back on failure
+        if: failure() && steps.checkout.outputs.tree_changed == 'true' && steps.health.outcome != 'success'
+        env:
+          PREV_SHA: ${{ steps.backup.outputs.prev_sha }}
+          BACKUP_FILE: ${{ steps.backup.outputs.backup_file }}
+        run: |
+          set -uo pipefail
+          cd "$DEPLOY_DIR"
+          rollback_ok=1
+          echo "部署失败，开始回滚到 ${PREV_SHA}…"
+          git checkout --detach "$PREV_SHA" || rollback_ok=0
+          if [ "$rollback_ok" = "1" ]; then
+            npm ci || rollback_ok=0
+          fi
+          if [ "$rollback_ok" = "1" ]; then
+            npm run build || rollback_ok=0
+          fi
+          export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+          if [ "$rollback_ok" = "1" ]; then
+            systemctl --user restart lianglab-dashboard.service || rollback_ok=0
+          fi
+          if [ "$rollback_ok" = "1" ]; then
+            health_ok() {
+              printf '%s' "$1" | node --input-type=module -e 'import { readFileSync } from "node:fs"; try { const d = JSON.parse(readFileSync(0, "utf8")); process.exit(d && d.ok === true ? 0 : 1); } catch { process.exit(1); }' 2>/dev/null
+            }
+            deadline=$(( $(date +%s) + 30 ))
+            while true; do
+              body="$(curl -fsS --max-time 2 "$HEALTH_URL" 2>/dev/null || true)"
+              if [ -n "$body" ] && health_ok "$body"; then
+                break
+              fi
+              if [ "$(date +%s)" -ge "$deadline" ]; then
+                rollback_ok=0
+                break
+              fi
+              sleep 1
+            done
+          fi
+          mkdir -p server/data || true
+          history="server/data/deploy-history.log"
+          if [ -d server/data ]; then
+            printf '%s\t%s\t%s\t%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "${TARGET_SHA}" "rollback:${PREV_SHA}" "${BACKUP_FILE}" >> "$history" || true
+            keep="${BACKUP_KEEP:-14}"
+            if [[ "$keep" =~ ^[1-9][0-9]*$ ]] && [ -f "$history" ]; then
+              tail -n "$keep" "$history" > "${history}.tmp" && mv "${history}.tmp" "$history" || true
+            fi
+          fi
+          if [ "$rollback_ok" = "1" ]; then
+            echo "::error::部署失败，已自动回滚到 ${PREV_SHA} 并重启；备份保留：${BACKUP_FILE}"
+          else
+            echo "::error::自动回滚未完全成功，请人工检查并恢复；备份保留：${BACKUP_FILE}"
+          fi
+          exit 1
+
+      - name: Record successful release
+        if: success()
+        env:
+          BACKUP_FILE: ${{ steps.backup.outputs.backup_file }}
+        run: |
+          set -euo pipefail
+          cd "$DEPLOY_DIR"
+          mkdir -p server/data
+          history="server/data/deploy-history.log"
+          keep="${BACKUP_KEEP:-14}"
+          if ! [[ "$keep" =~ ^[1-9][0-9]*$ ]]; then
+            keep=14
+          fi
+          printf '%s\t%s\t%s\t%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "${TARGET_SHA}" "success" "${BACKUP_FILE}" >> "$history"
+          tail -n "$keep" "$history" > "${history}.tmp"
+          mv "${history}.tmp" "$history"
+          echo "部署完成：${TARGET_SHA}；最近 ${keep} 份备份与发布记录已保留。"

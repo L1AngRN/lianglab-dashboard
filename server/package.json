@@ -1,0 +1,25 @@
+{
+  "name": "@lianglab/server",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch src/index.ts",
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "node --import tsx --test test/*.test.ts"
+  },
+  "dependencies": {
+    "@hono/node-server": "^1.19.20",
+    "hono": "^4.13.27",
+    "jose": "^6.3.1",
+    "nodemailer": "^10.6.8",
+    "zod": "^3.25.76"
+  },
+  "devDependencies": {
+    "@types/node": "^24.10.0",
+    "@types/nodemailer": "^8.0.2",
+    "tsx": "^4.23.16",
+    "typescript": "^5.9.3"
+  }
+}

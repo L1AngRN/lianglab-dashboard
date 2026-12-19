@@ -1,0 +1,17 @@
+[Unit]
+Description=LiangLab Dashboard
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/lianglab-dashboard
+ExecStart=/usr/bin/env node server/dist/index.js
+Environment=NODE_ENV=production TZ=Asia/Shanghai PORT=8787 HOST=127.0.0.1
+EnvironmentFile=%h/.config/lianglab-dashboard/env
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=10
+
+[Install]
+WantedBy=default.target

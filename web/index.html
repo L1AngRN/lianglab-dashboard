@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark" data-theme-pref="system">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="theme-color" content="#101318">
+<meta name="description" content="LiangLab Dashboard — 把资产、服务器与 AI 用量收进一个自托管控制台。">
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
+<title>LiangLab Dashboard</title>
+<script>
+(function () {
+  try {
+    var pref = localStorage.getItem('lianglab.theme') || 'system';
+    if (pref !== 'light' && pref !== 'dark' && pref !== 'system') pref = 'system';
+    var dark = pref === 'dark' || (pref === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
+    document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+    document.documentElement.dataset.themePref = pref;
+  } catch (e) {}
+})();
+</script>
+<link rel="stylesheet" href="/src/landing/landing.css">
+</head>
+<body>
+
+<!-- ============ Background ============ -->
+<div class="bg" id="bg" aria-hidden="true">
+  <div class="bg-halo"></div>
+  <div class="bg-sweep"></div>
+  <div class="bg-grid"></div>
+  <div class="bg-grid-hot"></div>
+  <span class="reg reg-1"></span>
+  <span class="reg reg-2"></span>
+  <span class="reg reg-3"></span>
+  <span class="beam beam-h beam-h-1"></span>
+  <span class="beam beam-h beam-h-2"></span>
+  <span class="beam beam-v beam-v-1"></span>
+  <span class="beam beam-v beam-v-2"></span>
+</div>
+
+<div class="page">
+  <!-- ============ Top bar ============ -->
+  <header class="topbar">
+    <a class="brand" href="/" aria-label="LiangLab Dashboard">
+      <span class="brand-mark" aria-hidden="true">
+        <svg width="17" height="17" viewBox="0 0 16 16" fill="none"><path d="M4 2.5v11h8" stroke="#fff" stroke-width="2.2" stroke-linecap="square"/></svg>
+      </span>
+      <span class="brand-text">
+        <span class="brand-name">LiangLab</span>
+        <span class="brand-sub">Dashboard</span>
+      </span>
+    </a>
+    <span class="top-note" aria-hidden="true">Control Plane / Personal Console</span>
+    <div class="top-actions">
+      <a class="top-link" href="https://github.com/L1AngRN/lianglab-dashboard" target="_blank" rel="noopener noreferrer" aria-label="查看 GitHub 仓库（新标签页打开）" title="GitHub">
+        <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.58.1.79-.25.79-.56 0-.28-.01-1.02-.02-2-3.2.7-3.88-1.54-3.88-1.54-.52-1.33-1.28-1.68-1.28-1.68-1.04-.71.08-.7.08-.7 1.15.08 1.76 1.18 1.76 1.18 1.02 1.75 2.68 1.24 3.33.95.1-.74.4-1.24.72-1.53-2.56-.29-5.25-1.28-5.25-5.7 0-1.26.45-2.29 1.18-3.1-.12-.29-.51-1.46.11-3.05 0 0 .97-.31 3.18 1.18.92-.26 1.91-.39 2.89-.39.98 0 1.97.13 2.89.39 2.21-1.49 3.18-1.18 3.18-1.18.62 1.59.23 2.76.11 3.05.73.81 1.18 1.84 1.18 3.1 0 4.43-2.7 5.41-5.27 5.69.41.35.78 1.05.78 2.12 0 1.53-.01 2.77-.01 3.15 0 .31.21.67.8.56A11.5 11.5 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5Z"/></svg>
+      </a>
+      <button class="theme-btn" id="themeToggle" type="button" aria-label="切换到浅色模式" title="切换到浅色模式">
+        <svg class="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>
+        <svg class="icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
+        <span class="theme-label" id="themeLabel">浅色</span>
+      </button>
+    </div>
+  </header>
+
+  <!-- ============ Hero ============ -->
+  <main class="hero">
+    <section class="hero-copy" aria-label="LiangLab Dashboard 介绍">
+      <div class="overline reveal r-1">
+        <span class="overline-idx">[ 01 ]</span>
+        <span class="overline-sep" aria-hidden="true"></span>
+        <span>Personal Infrastructure Console</span>
+      </div>
+      <h1 class="hero-title reveal r-2">
+        <span class="line">把个人资产</span>
+        <span class="line accent-line">收进一个控制台。</span>
+      </h1>
+      <p class="lede reveal r-3">追踪续费到期、服务器状态与 AI 用量，一处掌握个人基础设施。</p>
+      <div class="cta-row reveal r-4">
+        <a class="btn btn-primary" href="/app#/overview">
+          <span>进入控制台</span>
+          <svg class="btn-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true"><path d="M4 12h15"/><path d="m13 6 6 6-6 6"/></svg>
+        </a>
+        <a class="btn btn-ghost" id="homeLink" href="__HOMEPAGE_URL__" target="_blank" rel="noopener noreferrer" style="display:none">
+          <span>查看个人主页</span>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true"><path d="M7 17 17 7"/><path d="M8 7h9v9"/></svg>
+        </a>
+      </div>
+    </section>
+
+    <section class="term-stage reveal r-6" aria-label="LiangLab 初始化终端">
+      <div class="stage-head" aria-hidden="true">
+        <span class="sh-left"><span class="sq"></span>Terminal — Init Sequence</span>
+        <span class="sh-right">TTY-01 / Personal Console</span>
+      </div>
+      <div class="term-wrap">
+        <div class="term-offset" aria-hidden="true"></div>
+        <div class="terminal">
+          <div class="term-bar">
+            <span class="term-dots" aria-hidden="true"><i></i><i></i><i></i></span>
+            <span class="term-title">lianglab — init</span>
+            <span class="term-bar-right">
+              <span class="term-status" id="termStatus" aria-live="polite"><i aria-hidden="true"></i><span id="termStatusText">初始化中</span></span>
+              <button class="replay-btn" id="replayBtn" type="button" aria-label="重播终端动画" title="重播动画">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 0 1 15-6.7L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-15 6.7L3 16"/><path d="M3 21v-5h5"/></svg>
+                <span>重播</span>
+              </button>
+            </span>
+          </div>
+          <div class="term-body" id="termBody" role="log" aria-label="LiangLab 初始化终端动画"></div>
+          <div class="term-foot" aria-hidden="true">
+            <span>zsh</span>
+            <span class="tf-hide-m">UTF-8</span>
+            <span>~/lianglab</span>
+            <span class="tf-fill"></span>
+            <span class="tf-hide-m">Li</span>
+            <span class="tf-accent"><i></i>Access / Cloudflare</span>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- ============ Footer ============ -->
+  <footer class="foot">
+    <span>© 2026 LiangLab</span>
+    <span class="foot-mid">Self-hosted · Personal Console</span>
+    <span class="foot-right">Assets / Servers / AI / Services</span>
+  </footer>
+</div>
+
+<script type="module" src="/src/landing/main.ts"></script>
+</body>
+</html>
