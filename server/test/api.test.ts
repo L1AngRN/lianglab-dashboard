@@ -760,3 +760,53 @@ test('API：Access 启用时 JWT 校验（health 免鉴权）', async () => {
   assert.equal(pageWithToken.res.status, 200);
   assert.ok(pageWithToken.text.includes('LANDING'));
 });
+
+test('API：Access 启用时写操作做同源校验（CSRF 防护）', async () => {
+  const verifier: AccessVerifier = {
+    async verify(token: string) {
+      return token === 'good-token' ? { sub: 'user-1', email: 'me@example.com' } : null;
+    },
+  };
+  const { app, store } = setup({ accessEnabled: true, verifier });
+  const auth = { 'cf-access-jwt-assertion': 'good-token' };
+
+  // 同源写请求正常通过
+  const sameOrigin = await call(app, 'PUT', '/api/settings', { notifyEnabled: false }, { ...auth, 'sec-fetch-site': 'same-origin' });
+  assert.equal(sameOrigin.res.status, 200);
+  assert.equal(store.getSettings().notifyEnabled, false);
+
+  // 跨站与同站不同源的写请求返回 403，且不修改数据
+  const crossSite = await call(app, 'PUT', '/api/settings', { notifyEnabled: true }, { ...auth, 'sec-fetch-site': 'cross-site' });
+  assert.equal(crossSite.res.status, 403);
+  assert.ok(crossSite.json.error.message);
+  assert.equal(store.getSettings().notifyEnabled, false);
+
+  // 跨站简单 POST（无 body，依赖 Cookie 鉴权）同样被拒绝
+  const crossPost = await call(app, 'POST', '/api/email/test', undefined, {
+    cookie: 'CF_Authorization=good-token',
+    'sec-fetch-site': 'cross-site',
+  });
+  assert.equal(crossPost.res.status, 403);
+
+  const sameSite = await call(app, 'POST', '/api/email/test', undefined, {
+    cookie: 'CF_Authorization=good-token',
+    'sec-fetch-site': 'same-site',
+  });
+  assert.equal(sameSite.res.status, 403);
+
+  // 无 Sec-Fetch-Site 时回退比较 Origin 与 Host
+  const badOrigin = await call(app, 'POST', '/api/email/test', undefined, { ...auth, origin: 'https://evil.example' });
+  assert.equal(badOrigin.res.status, 403);
+  const nullOrigin = await call(app, 'POST', '/api/email/test', undefined, { ...auth, origin: 'null' });
+  assert.equal(nullOrigin.res.status, 403);
+  const goodOrigin = await call(app, 'PUT', '/api/settings', { notifyEnabled: true }, { ...auth, origin: 'http://localhost' });
+  assert.equal(goodOrigin.res.status, 200);
+
+  // 命令行客户端不带来源头仍可调用
+  const cli = await call(app, 'PUT', '/api/settings', { notifyEnabled: false }, auth);
+  assert.equal(cli.res.status, 200);
+
+  // 读取请求不受影响
+  const crossGet = await call(app, 'GET', '/api/bootstrap', undefined, { ...auth, 'sec-fetch-site': 'cross-site' });
+  assert.equal(crossGet.res.status, 200);
+});

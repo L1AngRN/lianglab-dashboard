@@ -6,7 +6,7 @@ name: Deploy
 #      （labels：self-hosted、linux），确保该用户可以执行 systemctl --user 且已启用 loginctl enable-linger。
 #   2. 在 GitHub 仓库 Settings → Environments 创建 production（可按需配置审批人）。
 #   3. 确认部署目录是干净的 main 分支 Git 克隆，且已人工完成 systemd 服务、EnvironmentFile、
-#      Tunnel Public Hostname 与 Access 策略初始化（见第 9 节与 deploy/cloudflare-access.md）。
+#      Tunnel Public Hostname 与 Access 策略初始化。
 #   4. 在 GitHub 仓库或 production Environment 配置 Variable：CD_ENABLED=true。
 #      可选 Variables：DEPLOY_DIR（默认 /opt/lianglab-dashboard）、
 #      DASHBOARD_DB、BACKUP_DIR、BACKUP_KEEP（默认 14）。

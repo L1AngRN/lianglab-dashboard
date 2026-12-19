@@ -98,6 +98,39 @@ function jsonError(c: Context, status: number, message: string) {
   return c.json({ error: { message } }, status as ContentfulStatusCode);
 }
 
+const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
+const SAME_ORIGIN_FETCH_SITES = new Set(['same-origin', 'none']);
+
+/**
+ * 写请求同源校验（CSRF 防护）。
+ * Access 启用后鉴权依赖 Cookie，浏览器跨站发起的写请求会自动携带 Cookie；
+ * 优先依据浏览器不可伪造的 Sec-Fetch-Site，缺失时回退比较 Origin 与 Host。
+ * curl 等非浏览器客户端不携带这两个请求头，保持放行。
+ */
+function isSameOriginWrite(headers: Headers, requestUrl: string): boolean {
+  const fetchSite = headers.get('sec-fetch-site');
+  if (fetchSite !== null) {
+    return SAME_ORIGIN_FETCH_SITES.has(fetchSite.trim().toLowerCase());
+  }
+  const origin = headers.get('origin');
+  if (origin === null) return true;
+  let host = headers.get('host');
+  if (!host) {
+    try {
+      host = new URL(requestUrl).host;
+    } catch {
+      return false;
+    }
+  }
+  try {
+    const parsed = new URL(origin);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
+    return parsed.host.toLowerCase() === host.trim().toLowerCase();
+  } catch {
+    return false;
+  }
+}
+
 async function parseBody<T>(c: Context, schema: ZodType<T, ZodTypeDef, unknown>): Promise<T> {
   const raw = await c.req.text();
   if (!raw.trim()) throw new ApiError(400, '请求体不能为空');
@@ -148,6 +181,16 @@ export function createApp(deps: AppDeps): Hono {
       if (!payload) {
         if (c.req.path.startsWith('/api/')) return jsonError(c, 401, '未授权访问');
         return c.text('401 Unauthorized', 401);
+      }
+      return next();
+    });
+
+    // CSRF 防护：Cookie 鉴权下，写操作必须来自同源页面
+    app.use('*', async (c, next) => {
+      if (SAFE_METHODS.has(c.req.method.toUpperCase())) return next();
+      if (!isSameOriginWrite(c.req.raw.headers, c.req.url)) {
+        if (c.req.path.startsWith('/api/')) return jsonError(c, 403, '跨站请求已被拒绝');
+        return c.text('403 Forbidden', 403);
       }
       return next();
     });
